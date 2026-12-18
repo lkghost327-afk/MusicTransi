@@ -163,20 +163,38 @@ actor YouTubeSource {
         return atvTracks.isEmpty ? anyTracks : atvTracks
     }
 
-    // MARK: - Stream Resolution (On-Device via YouTubeKit)
+    // MARK: - Stream Resolution (On-Device via YouTubeKit + Direct Fallback)
 
     func resolveAudio(_ track: Track) async throws -> URL {
+        let urls = try await resolveCandidates(track)
+        guard let first = urls.first else {
+            throw NSError(domain: "YouTubeSource", code: 2, userInfo: [NSLocalizedDescriptionKey: "No playable audio stream was returned for this track."])
+        }
+        return first
+    }
+
+    func resolveDownloadCandidates(_ track: Track) async throws -> [URL] {
+        let all = try await resolveCandidates(track)
+        let direct = all.filter { $0.pathExtension.lowercased() != "m3u8" && !$0.absoluteString.contains("/manifest/hls") }
+        return direct.isEmpty ? all : direct
+    }
+
+    func resolveCandidates(_ track: Track) async throws -> [URL] {
         if track.local {
-            return Store.documents.appendingPathComponent(track.id)
+            return [Store.documents.appendingPathComponent(track.id)]
+        }
+        if let offline = await MainActor.run(body: { DownloadManager.shared.localURL(for: track) }) {
+            return [offline]
         }
         if let cached = streamCache[track.id], cached.expires > Date() {
-            return cached.url
+            return [cached.url]
         }
 
         guard let vid = Self.videoID(from: track.id) else {
             throw NSError(domain: "YouTubeSource", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid track identifier."])
         }
 
+        var ytKitError: Error?
         do {
             let yt = YouTube(videoID: vid, methods: [.local])
             let allStreams = try await yt.streams
@@ -199,41 +217,82 @@ actor YouTubeSource {
                 .sorted { ($0.averageBitrate ?? $0.bitrate ?? 0) > ($1.averageBitrate ?? $1.bitrate ?? 0) }
 
             let candidates = Array((audioOnly + progressive).prefix(4))
+            var urls: [URL] = []
             for stream in candidates {
                 try Task.checkCancellation()
                 try await stream.waitUntilAvailable()
-                if await isReachableAudioURL(stream.url) {
-                    streamCache[track.id] = CachedStream(url: stream.url, expires: Date().addingTimeInterval(15 * 60))
-                    return stream.url
-                }
+                urls.append(stream.url)
             }
-
-            if let hls = try? await yt.livestreams.first?.url {
-                streamCache[track.id] = CachedStream(url: hls, expires: Date().addingTimeInterval(15 * 60))
-                return hls
+            if let hls = (try? await yt.livestreams)?.first?.url {
+                urls.append(hls)
             }
-
-            throw NSError(domain: "YouTubeSource", code: 2, userInfo: [NSLocalizedDescriptionKey: "No playable audio stream was returned for this track. Try another song."])
+            if let first = urls.first {
+                streamCache[track.id] = CachedStream(url: first, expires: Date().addingTimeInterval(15 * 60))
+                return urls
+            }
         } catch {
             if error is CancellationError { throw error }
-            if Bridge.isConfigured, let bridged = try? await Bridge.audio(track) {
-                return bridged
-            }
-            throw error
+            ytKitError = error
         }
+
+        // Direct InnerTube iOS / AndroidVR fallback (also picks up HLS manifests when direct URLs are throttled)
+        if let directFallback = try? await directPlayerFallback(videoID: vid), !directFallback.isEmpty {
+            streamCache[track.id] = CachedStream(url: directFallback[0], expires: Date().addingTimeInterval(15 * 60))
+            return directFallback
+        }
+
+        if Bridge.isConfigured, let bridged = try? await Bridge.audio(track) {
+            return [bridged]
+        }
+
+        throw NSError(domain: "YouTubeSource", code: 2, userInfo: [NSLocalizedDescriptionKey: friendlyMessage(for: ytKitError)])
     }
 
-    private func isReachableAudioURL(_ url: URL) async -> Bool {
-        var req = URLRequest(url: url, timeoutInterval: 8)
-        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-        req.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        do {
-            let (_, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse else { return false }
-            return (200...299).contains(http.statusCode)
-        } catch {
-            return false
+    private func directPlayerFallback(videoID: String) async throws -> [URL] {
+        let clients: [(name: String, ver: String, ua: String, extra: [String: Any])] = [
+            ("IOS", "20.10.4", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2"]),
+            ("ANDROID_VR", "1.65.10", "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", ["androidSdkVersion": 32, "deviceModel": "Quest 3"])
+        ]
+        for c in clients {
+            guard let endpoint = URL(string: "https://www.youtube.com/youtubei/v1/player?prettyPrint=false") else { continue }
+            var clientDict: [String: Any] = ["clientName": c.name, "clientVersion": c.ver, "hl": "en", "gl": "US"]
+            for (k, v) in c.extra { clientDict[k] = v }
+            let body: [String: Any] = ["context": ["client": clientDict], "videoId": videoID, "contentCheckOk": true, "racyCheckOk": true]
+            var req = URLRequest(url: endpoint, timeoutInterval: 15)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(c.ua, forHTTPHeaderField: "User-Agent")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let sd = json["streamingData"] as? [String: Any] else { continue }
+
+            var urls: [URL] = []
+            let adaptive = (sd["adaptiveFormats"] as? [[String: Any]] ?? []) + (sd["formats"] as? [[String: Any]] ?? [])
+            let m4a = adaptive.filter { ($0["mimeType"] as? String ?? "").contains("audio/mp4") && ($0["url"] as? String) != nil }
+                .sorted { ($0["bitrate"] as? Int ?? 0) > ($1["bitrate"] as? Int ?? 0) }
+            for item in m4a.prefix(3) {
+                if let s = item["url"] as? String, let u = URL(string: s) { urls.append(u) }
+            }
+            if let hlsStr = sd["hlsManifestUrl"] as? String, let hls = URL(string: hlsStr) {
+                urls.append(hls)
+            }
+            if !urls.isEmpty { return urls }
         }
+        return []
+    }
+
+    private func friendlyMessage(for error: Error?) -> String {
+        if let ytErr = error as? YouTubeKitError {
+            switch ytErr {
+            case .videoAgeRestricted, .extractError, .videoUnavailable:
+                return "YouTube blocked playback on this Wi-Fi/network (bot check) or the stream is unavailable. Try switching to mobile data, try another song, or connect your optional companion in Settings."
+            default:
+                if let desc = ytErr.errorDescription, !desc.isEmpty { return desc }
+            }
+        }
+        return error?.localizedDescription ?? "Could not play this song. Try mobile data or another track."
     }
 
     // MARK: - InnerTube HTTP & JSON Helpers

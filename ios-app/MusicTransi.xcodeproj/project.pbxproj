@@ -2,6 +2,8 @@
 { archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
 B70EF8F287B988A45022836E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App.swift"; sourceTree = "<group>"; };
 48CD02DF754AD4A38EF8C21B = { isa = PBXBuildFile; fileRef = B70EF8F287B988A45022836E; };
+04EE5CAD3EF34F58E5626605 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Downloads.swift"; sourceTree = "<group>"; };
+8C7C73E0240C34814F484E20 = { isa = PBXBuildFile; fileRef = 04EE5CAD3EF34F58E5626605; };
 469BC39359C356E5080A4FE8 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Lyrics.swift"; sourceTree = "<group>"; };
 C12AF4D307D2794B08157F0A = { isa = PBXBuildFile; fileRef = 469BC39359C356E5080A4FE8; };
 1CC326AC7BD7880DDEECA3A9 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Models.swift"; sourceTree = "<group>"; };
@@ -13,10 +15,10 @@ AED08A1BF986E78BD4883801 = { isa = PBXFileReference; lastKnownFileType = sourcec
 74225D7747733D47AF412431 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "YouTubeSource.swift"; sourceTree = "<group>"; };
 2B963069B88796276C6BBEAA = { isa = PBXBuildFile; fileRef = 74225D7747733D47AF412431; };
 A172CEDCAE47474B615C54D5 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = MusicTransi.app; sourceTree = BUILT_PRODUCTS_DIR; };
-878A52FC5FF6A57D50B7B870 = { isa = PBXGroup; path = MusicTransi; sourceTree = "<group>"; children = (B70EF8F287B988A45022836E,469BC39359C356E5080A4FE8,1CC326AC7BD7880DDEECA3A9,C91AF018CFEB6DEB2286BF5F,AED08A1BF986E78BD4883801,74225D7747733D47AF412431); };
+878A52FC5FF6A57D50B7B870 = { isa = PBXGroup; path = MusicTransi; sourceTree = "<group>"; children = (B70EF8F287B988A45022836E,04EE5CAD3EF34F58E5626605,469BC39359C356E5080A4FE8,1CC326AC7BD7880DDEECA3A9,C91AF018CFEB6DEB2286BF5F,AED08A1BF986E78BD4883801,74225D7747733D47AF412431); };
 0A3E27B8CA818264D75C8D81 = { isa = PBXGroup; name = Products; sourceTree = "<group>"; children = (A172CEDCAE47474B615C54D5); };
 4813494D137E1631BBA301D5 = { isa = PBXGroup; sourceTree = "<group>"; children = (878A52FC5FF6A57D50B7B870,0A3E27B8CA818264D75C8D81); };
-EBA8DCD606BD0014B899E362 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (48CD02DF754AD4A38EF8C21B,C12AF4D307D2794B08157F0A,FD825685184AF3166D56C1B1,791247B10C9C601CED2BF1E4,9FB83EEFEF30574D59B76AD8,2B963069B88796276C6BBEAA); };
+EBA8DCD606BD0014B899E362 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (48CD02DF754AD4A38EF8C21B,8C7C73E0240C34814F484E20,C12AF4D307D2794B08157F0A,FD825685184AF3166D56C1B1,791247B10C9C601CED2BF1E4,9FB83EEFEF30574D59B76AD8,2B963069B88796276C6BBEAA); };
 41D311A605520FC7B8B9A980 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (); };
 745477C3CE3653205C449BF2 = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/alexeichhorn/YouTubeKit.git"; requirement = { kind = revision; revision = 7618e15c0fe10c8b0aff86b7241cd90cbe447f35; }; };
 DFC25E5EE0ED092A436789AF = { isa = XCSwiftPackageProductDependency; package = 745477C3CE3653205C449BF2; productName = YouTubeKit; };

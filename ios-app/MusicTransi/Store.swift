@@ -32,6 +32,7 @@ import MediaPlayer
     private var heardSeconds = 0.0
     private var historyTick = ProcessInfo.processInfo.systemUptime
     private var historyRecorded = false
+    private var fallbackCandidates: [URL] = []
 
     override init() {
         super.init()
@@ -136,13 +137,14 @@ import MediaPlayer
         waitingForRadio = false
         generation += 1; let token = generation
         loadTask?.cancel(); radioTask?.cancel(); radioSeed = nil
-        pause(); cancelIncoming(); active.replaceCurrentItem(with: nil)
+        pause(); cancelIncoming(); active.replaceCurrentItem(with: nil); fallbackCandidates = []
         library.index = index; position = 0; duration = 0; loading = true; message = nil; save()
         let track = library.queue[index]
         loadTask = Task {
             do {
-                let url = try await YouTubeSource.shared.resolveAudio(track)
-                guard !Task.isCancelled, token == generation else { return }
+                let urls = try await YouTubeSource.shared.resolveCandidates(track)
+                guard !Task.isCancelled, token == generation, let url = urls.first else { return }
+                fallbackCandidates = Array(urls.dropFirst())
                 active.replaceCurrentItem(with: AVPlayerItem(url: url)); loading = false; resume(); prepareNext(); radio()
             } catch { if token == generation { loading = false; message = error.localizedDescription } }
         }
@@ -205,7 +207,15 @@ import MediaPlayer
             }
         }
         guard let item = active.currentItem else { return }
-        if item.status == .failed { message = item.error?.localizedDescription ?? "Playback failed"; pause(); return }
+        if item.status == .failed {
+            if !fallbackCandidates.isEmpty {
+                let nextURL = fallbackCandidates.removeFirst()
+                active.replaceCurrentItem(with: AVPlayerItem(url: nextURL))
+                if playing { active.play() }
+                return
+            }
+            message = item.error?.localizedDescription ?? "Playback failed"; pause(); return
+        }
         let p = active.currentTime().seconds, d = item.duration.seconds
         position = p.isFinite ? p : 0; duration = d.isFinite ? d : 0
         guard playing, duration > 0 else { return }

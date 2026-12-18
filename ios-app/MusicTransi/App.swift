@@ -61,8 +61,38 @@ struct RootView: View {
         } message: { Text(store.message ?? "") }
     }
 }
+struct DownloadButton: View {
+    @ObservedObject private var downloads = DownloadManager.shared
+    var track: Track
+    var body: some View {
+        if !track.local {
+            switch downloads.status(for: track) {
+            case .idle:
+                Button { downloads.download(track) } label: {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).accessibilityLabel("Download \(track.title)")
+            case .preparing:
+                ProgressView().controlSize(.small).frame(width: 24, height: 24)
+            case .downloading(let progress):
+                ZStack {
+                    Circle().stroke(.secondary.opacity(0.25), lineWidth: 2.5)
+                    Circle().trim(from: 0, to: progress).stroke(.pink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
+                }.frame(width: 20, height: 20)
+            case .downloaded:
+                Button { downloads.remove(track) } label: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.pink)
+                }.buttonStyle(.plain).accessibilityLabel("Downloaded \(track.title)")
+            case .failed(let err):
+                Button { downloads.download(track) } label: {
+                    Image(systemName: "exclamationmark.arrow.circlepath").foregroundStyle(.orange)
+                }.buttonStyle(.plain).accessibilityLabel("Retry download: \(err)")
+            }
+        }
+    }
+}
 struct SongRow: View {
     @EnvironmentObject var store: Store
+    @ObservedObject private var downloads = DownloadManager.shared
     var track: Track
     var play: (() -> Void)? = nil
     @State private var picker = false
@@ -73,9 +103,17 @@ struct SongRow: View {
                     Text(track.title).lineLimit(1); Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading) }.foregroundStyle(.primary)
             }.buttonStyle(.plain)
+            DownloadButton(track: track)
             Menu {
                 Button("Play next") { store.enqueue(track, next: true) }
                 Button("Play later") { store.enqueue(track) }
+                if !track.local {
+                    if downloads.localURL(for: track) != nil {
+                        Button("Remove offline download", role: .destructive) { downloads.remove(track) }
+                    } else {
+                        Button("Download for offline") { downloads.download(track) }
+                    }
+                }
                 Button(store.library.likes.contains(where: { $0.id == track.id }) ? "Unlike" : "Like") { store.like(track) }
                 Button("Add to playlist") { picker = true }
             } label: { Image(systemName: "ellipsis").frame(width: 36, height: 44) }.accessibilityLabel("Options for \(track.title)")
@@ -149,11 +187,13 @@ struct QueueView: View {
 }
 struct LibraryView: View {
     @EnvironmentObject var store: Store
+    @ObservedObject private var downloads = DownloadManager.shared
     @State private var create = false
     @State private var name = ""
     var body: some View {
         List {
             NavigationLink { CollectionView(title: "Liked songs", tracks: store.library.likes) } label: { Label("Liked songs · \(store.library.likes.count)", systemImage: "heart.fill") }
+            NavigationLink { DownloadsView() } label: { Label("Offline downloads · \(downloads.items.count)", systemImage: "arrow.down.circle.fill") }
             Section("Playlists") {
                 Button("New playlist", systemImage: "plus") { name = ""; create = true }
                 ForEach(store.library.playlists) { list in NavigationLink { PlaylistView(id: list.id) } label: {
@@ -165,9 +205,27 @@ struct LibraryView: View {
                     HStack { Cover(url: album.artwork); Text(album.title) }
                 } }.onDelete { indices in store.library.albums.remove(atOffsets: indices); store.save() }
             }
-            Text("Saved on this iPhone. Online songs are not downloaded.").font(.caption).foregroundStyle(.secondary)
+            Text("Saved on this iPhone. Downloaded songs and imported audio play offline.").font(.caption).foregroundStyle(.secondary)
         }.navigationTitle("Library").toolbar { EditButton() }
             .alert("New playlist", isPresented: $create) { TextField("Playlist name", text: $name); Button("Create") { store.createPlaylist(name) }; Button("Cancel", role: .cancel) {} }
+    }
+}
+struct DownloadsView: View {
+    @EnvironmentObject var store: Store
+    @ObservedObject private var downloads = DownloadManager.shared
+    var tracks: [Track] { downloads.items.map(\.track) }
+    var body: some View {
+        List {
+            CollectionActions(tracks: tracks)
+            if downloads.items.isEmpty {
+                Text("Tap the download icon on any song, album, or playlist to listen offline.").foregroundStyle(.secondary)
+            }
+            ForEach(Array(downloads.items.enumerated()), id: \.element.id) { index, item in
+                SongRow(track: item.track, play: { store.playCollection(Array(tracks[index...])) })
+            }.onDelete { offsets in
+                for i in offsets { downloads.remove(downloads.items[i].track) }
+            }
+        }.navigationTitle("Offline downloads")
     }
 }
 struct CollectionView: View {
@@ -181,11 +239,13 @@ struct CollectionView: View {
 }
 struct CollectionActions: View {
     @EnvironmentObject var store: Store
+    @ObservedObject private var downloads = DownloadManager.shared
     var tracks: [Track]
     var body: some View { HStack {
         Button("Play all") { store.playCollection(tracks) }; Spacer()
         Button("Shuffle") { store.playCollection(tracks, shuffle: true) }; Spacer()
-        Button("Queue") { tracks.forEach { store.enqueue($0) } }
+        Button("Queue") { tracks.forEach { store.enqueue($0) } }; Spacer()
+        Button("Download") { downloads.downloadAll(tracks) }.disabled(tracks.allSatisfy { $0.local })
     }.buttonStyle(.borderless).disabled(tracks.isEmpty) }
 }
 struct PlaylistView: View {
@@ -278,6 +338,7 @@ struct PlayerView: View {
                 Button(store.library.likes.contains(where: { $0.id == track.id }) ? "♥ Liked" : "♡ Like") { store.like(track) }
                 Button("Playlist") { picker = true }
                 Button("Lyrics") { lyrics = true }
+                if !track.local { DownloadButton(track: track) }
             }
             PlayerTransport().padding(12).modifier(PlayerGlass(enabled: glass))
             Button("Up next") { queue = true }
