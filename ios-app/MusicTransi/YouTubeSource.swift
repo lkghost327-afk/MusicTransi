@@ -12,6 +12,10 @@ actor YouTubeSource {
     private var streamCache: [String: CachedStream] = [:]
     private let clientVersion = "1.20260121.03.00"
 
+    nonisolated static func warmUp() async {
+        _ = try? await YouTube(videoID: "dQw4w9WgXcQ", methods: [.local]).streams
+    }
+
     static func videoID(from id: String) -> String? {
         if id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil {
             return id
@@ -195,50 +199,64 @@ actor YouTubeSource {
         }
 
         var ytKitError: Error?
-        do {
-            let yt = YouTube(videoID: vid, methods: [.local])
-            let allStreams = try await yt.streams
-
-            let audioOnly = allStreams
-                .filterAudioOnly()
-                .filter(\.isNativelyPlayable)
-                .sorted { lhs, rhs in
-                    let lb = lhs.averageBitrate ?? lhs.bitrate ?? 0
-                    let rb = rhs.averageBitrate ?? rhs.bitrate ?? 0
-                    let lTarget = (lb > 0 && lb <= 256_000) ? 0 : 1
-                    let rTarget = (rb > 0 && rb <= 256_000) ? 0 : 1
-                    if lTarget != rTarget { return lTarget < rTarget }
-                    return lb > rb
+        let fastURLs = await withTaskGroup(of: (isFast: Bool, urls: [URL], err: Error?).self) { group in
+            group.addTask {
+                if let direct = try? await self.directPlayerFallback(videoID: vid), !direct.isEmpty {
+                    return (true, direct, nil)
                 }
+                return (true, [], nil)
+            }
+            group.addTask {
+                do {
+                    let yt = YouTube(videoID: vid, methods: [.local])
+                    let allStreams = try await yt.streams
 
-            let progressive = allStreams
-                .filterVideoAndAudio()
-                .filter(\.isNativelyPlayable)
-                .sorted { ($0.averageBitrate ?? $0.bitrate ?? 0) > ($1.averageBitrate ?? $1.bitrate ?? 0) }
+                    let audioOnly = allStreams
+                        .filterAudioOnly()
+                        .filter(\.isNativelyPlayable)
+                        .sorted { lhs, rhs in
+                            let lb = lhs.averageBitrate ?? lhs.bitrate ?? 0
+                            let rb = rhs.averageBitrate ?? rhs.bitrate ?? 0
+                            let lTarget = (lb > 0 && lb <= 256_000) ? 0 : 1
+                            let rTarget = (rb > 0 && rb <= 256_000) ? 0 : 1
+                            if lTarget != rTarget { return lTarget < rTarget }
+                            return lb > rb
+                        }
 
-            let candidates = Array((audioOnly + progressive).prefix(4))
-            var urls: [URL] = []
-            for stream in candidates {
-                try Task.checkCancellation()
-                try await stream.waitUntilAvailable()
-                urls.append(stream.url)
+                    let progressive = allStreams
+                        .filterVideoAndAudio()
+                        .filter(\.isNativelyPlayable)
+                        .sorted { ($0.averageBitrate ?? $0.bitrate ?? 0) > ($1.averageBitrate ?? $1.bitrate ?? 0) }
+
+                    let candidates = Array((audioOnly + progressive).prefix(4))
+                    if let firstStream = candidates.first {
+                        try await firstStream.waitUntilAvailable()
+                    }
+                    var urls = candidates.map(\.url)
+                    if let hls = (try? await yt.livestreams)?.first?.url {
+                        urls.append(hls)
+                    }
+                    return (false, urls, nil)
+                } catch {
+                    return (false, [], error)
+                }
             }
-            if let hls = (try? await yt.livestreams)?.first?.url {
-                urls.append(hls)
+
+            for await result in group {
+                if !result.urls.isEmpty {
+                    group.cancelAll()
+                    return result.urls
+                }
+                if let err = result.err {
+                    ytKitError = err
+                }
             }
-            if let first = urls.first {
-                streamCache[track.id] = CachedStream(url: first, expires: Date().addingTimeInterval(15 * 60))
-                return urls
-            }
-        } catch {
-            if error is CancellationError { throw error }
-            ytKitError = error
+            return [URL]()
         }
 
-        // Direct InnerTube iOS / AndroidVR fallback (also picks up HLS manifests when direct URLs are throttled)
-        if let directFallback = try? await directPlayerFallback(videoID: vid), !directFallback.isEmpty {
-            streamCache[track.id] = CachedStream(url: directFallback[0], expires: Date().addingTimeInterval(15 * 60))
-            return directFallback
+        if let first = fastURLs.first {
+            streamCache[track.id] = CachedStream(url: first, expires: Date().addingTimeInterval(15 * 60))
+            return fastURLs
         }
 
         if Bridge.isConfigured, let bridged = try? await Bridge.audio(track) {

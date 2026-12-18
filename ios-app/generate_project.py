@@ -14,11 +14,13 @@ for file in sources:
     add(file.name, f'isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "{file.name}"; sourceTree = "<group>";')
     add('build:'+file.name, f'isa = PBXBuildFile; fileRef = {ref(file.name)};')
 add('app', 'isa = PBXFileReference; explicitFileType = wrapper.application; path = MusicTransi.app; sourceTree = BUILT_PRODUCTS_DIR;')
-add('sources', 'isa = PBXGroup; path = MusicTransi; sourceTree = "<group>"; children = (' + ','.join(ref(f.name) for f in sources) + ');')
+add('assets', 'isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>";')
+add('build:assets', f'isa = PBXBuildFile; fileRef = {ref("assets")};')
+add('sources', 'isa = PBXGroup; path = MusicTransi; sourceTree = "<group>"; children = (' + ','.join(ref(f.name) for f in sources) + f',{ref("assets")});')
 add('products', f'isa = PBXGroup; name = Products; sourceTree = "<group>"; children = ({ref("app")});')
 add('root', f'isa = PBXGroup; sourceTree = "<group>"; children = ({ref("sources")},{ref("products")});')
 add('compile', 'isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (' + ','.join(ref('build:'+f.name) for f in sources) + ');')
-add('resources', 'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = ();')
+add('resources', f'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = ({ref("build:assets")});')
 add('pkg:youtubekit', 'isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/alexeichhorn/YouTubeKit.git"; requirement = { kind = revision; revision = 7618e15c0fe10c8b0aff86b7241cd90cbe447f35; };')
 add('prod:youtubekit', f'isa = XCSwiftPackageProductDependency; package = {ref("pkg:youtubekit")}; productName = YouTubeKit;')
 add('build:youtubekit', f'isa = PBXBuildFile; productRef = {ref("prod:youtubekit")};')
@@ -26,6 +28,7 @@ add('frameworks', f'isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647;
 for mode in ['Debug', 'Release']:
     add('project:'+mode, f'isa = XCBuildConfiguration; name = {mode}; buildSettings = {{ SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; }};')
     settings = f'''PRODUCT_NAME = MusicTransi; PRODUCT_BUNDLE_IDENTIFIER = org.musictransi.preview;
+        ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
         INFOPLIST_FILE = MusicTransi/Info.plist; GENERATE_INFOPLIST_FILE = NO;
         TARGETED_DEVICE_FAMILY = "1,2"; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
         SWIFT_VERSION = 5.0; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CODE_SIGN_STYLE = Automatic;

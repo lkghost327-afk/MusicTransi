@@ -33,6 +33,8 @@ import MediaPlayer
     private var historyTick = ProcessInfo.processInfo.systemUptime
     private var historyRecorded = false
     private var fallbackCandidates: [URL] = []
+    private var artworkCache: [String: MPMediaItemArtwork] = [:]
+    private var artworkTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -59,6 +61,7 @@ import MediaPlayer
             Task { @MainActor in self?.seek(e.positionTime) }; return .success
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
+        Task.detached(priority: .utility) { await YouTubeSource.warmUp() }
     }
     func save() {
         do { try JSONEncoder().encode(library).write(to: Self.documents.appendingPathComponent("library.json"), options: .atomic) }
@@ -140,12 +143,16 @@ import MediaPlayer
         pause(); cancelIncoming(); active.replaceCurrentItem(with: nil); fallbackCandidates = []
         library.index = index; position = 0; duration = 0; loading = true; message = nil; save()
         let track = library.queue[index]
+        loadNowPlayingArtwork(for: track)
+        nowPlaying()
         loadTask = Task {
             do {
                 let urls = try await YouTubeSource.shared.resolveCandidates(track)
                 guard !Task.isCancelled, token == generation, let url = urls.first else { return }
                 fallbackCandidates = Array(urls.dropFirst())
-                active.replaceCurrentItem(with: AVPlayerItem(url: url)); loading = false; resume(); prepareNext(); radio()
+                let item = AVPlayerItem(url: url)
+                item.preferredForwardBufferDuration = 1.5
+                active.replaceCurrentItem(with: item); loading = false; resume(); prepareNext(); radio()
             } catch { if token == generation { loading = false; message = error.localizedDescription } }
         }
     }
@@ -174,7 +181,9 @@ import MediaPlayer
             do {
                 let url = try await YouTubeSource.shared.resolveAudio(track)
                 guard !Task.isCancelled, token == generation, library.queue.indices.contains(index), library.queue[index].id == track.id else { return }
-                incoming.replaceCurrentItem(with: AVPlayerItem(url: url)); incoming.volume = 0; prepared = index; preparing = false
+                let item = AVPlayerItem(url: url)
+                item.preferredForwardBufferDuration = 1.5
+                incoming.replaceCurrentItem(with: item); incoming.volume = 0; prepared = index; preparing = false
             } catch { if !Task.isCancelled { preparing = false } }
         }
     }
@@ -229,15 +238,50 @@ import MediaPlayer
             if progress >= 1 || position >= duration - 0.05 {
                 active.pause(); swap(&active, &incoming); incoming.replaceCurrentItem(with: nil)
                 active.volume = 1; library.index += 1; prepared = -1; blending = false; radioSeed = nil
+                if let now = current { loadNowPlayingArtwork(for: now) }
                 save(); prepareNext(); radio()
             }
         } else if position >= duration - 0.05 { next() }
         nowPlaying()
     }
+    private func loadNowPlayingArtwork(for track: Track) {
+        if artworkCache[track.id] != nil { return }
+        artworkTask?.cancel()
+        var urls: [String] = []
+        if !track.artwork.isEmpty { urls.append(track.artwork) }
+        if let vid = YouTubeSource.videoID(from: track.id) {
+            urls.append("https://i.ytimg.com/vi/\(vid)/hqdefault.jpg")
+        }
+        guard !urls.isEmpty else { return }
+        let trackID = track.id
+        artworkTask = Task {
+            for raw in urls {
+                guard !Task.isCancelled else { return }
+                if let img = await AlbumImages.load(raw) {
+                    let art = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
+                    artworkCache[trackID] = art
+                    if artworkCache.count > 25, let dropKey = artworkCache.keys.first(where: { $0 != trackID }) {
+                        artworkCache.removeValue(forKey: dropKey)
+                    }
+                    nowPlaying()
+                    return
+                }
+            }
+        }
+    }
     private func nowPlaying() {
         guard let current else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = [MPMediaItemPropertyTitle: current.title, MPMediaItemPropertyArtist: current.artist,
-            MPMediaItemPropertyPlaybackDuration: duration, MPNowPlayingInfoPropertyElapsedPlaybackTime: position, MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0]
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: current.title,
+            MPMediaItemPropertyArtist: current.artist,
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0
+        ]
+        if let art = artworkCache[current.id] {
+            info[MPMediaItemPropertyArtwork] = art
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
     @objc private func interrupted(_ note: Notification) {
         guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else { return }
