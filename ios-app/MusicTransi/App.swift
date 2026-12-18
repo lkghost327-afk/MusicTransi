@@ -341,4 +341,5 @@ struct SettingsView: View {
             Text("This iPhone preview does not yet include beat synchronization or music-driven vibrations.").font(.caption)
         }
     }.navigationTitle("Settings").toolbar { Button("Done") { dismiss() } } }
+    }
 }
