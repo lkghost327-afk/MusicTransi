@@ -141,7 +141,7 @@ import MediaPlayer
         let track = library.queue[index]
         loadTask = Task {
             do {
-                let url = try await Bridge.audio(track)
+                let url = try await YouTubeSource.shared.resolveAudio(track)
                 guard !Task.isCancelled, token == generation else { return }
                 active.replaceCurrentItem(with: AVPlayerItem(url: url)); loading = false; resume(); prepareNext(); radio()
             } catch { if token == generation { loading = false; message = error.localizedDescription } }
@@ -170,7 +170,7 @@ import MediaPlayer
         preparing = true; let token = generation; let track = library.queue[index]
         prepareTask = Task {
             do {
-                let url = try await Bridge.audio(track)
+                let url = try await YouTubeSource.shared.resolveAudio(track)
                 guard !Task.isCancelled, token == generation, library.queue.indices.contains(index), library.queue[index].id == track.id else { return }
                 incoming.replaceCurrentItem(with: AVPlayerItem(url: url)); incoming.volume = 0; prepared = index; preparing = false
             } catch { if !Task.isCancelled { preparing = false } }
@@ -179,11 +179,10 @@ import MediaPlayer
     private func radio() {
         guard autoplay, let seed = current, !seed.local, radioSeed != seed.id, library.queue.count - library.index < 4 else { return }
         radioSeed = seed.id; let token = generation
-        struct Request: Encodable { var seed: Track; var excluded: [Track] }
         radioTask = Task {
             do {
                 let exclusions = recentListening + Array(library.queue.suffix(470))
-                let tracks: [Track] = try await Bridge.request("radio", body: JSONEncoder().encode(Request(seed: seed, excluded: exclusions)))
+                let tracks: [Track] = try await YouTubeSource.shared.radio(seed: seed, excluded: exclusions)
                 guard !Task.isCancelled, token == generation, autoplay else { return }
                 var ids = Set((recentListening + library.queue).map(\.id))
                 library.queue += tracks.filter { ids.insert($0.id).inserted }.map { t in var t = t; t.automatic = true; return t }

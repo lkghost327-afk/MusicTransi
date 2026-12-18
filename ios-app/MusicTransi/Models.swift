@@ -54,6 +54,10 @@ enum Secrets {
 }
 struct Bridge {
     static var base: String { UserDefaults.standard.string(forKey: "bridgeURL") ?? "" }
+    static var isConfigured: Bool {
+        guard let root = URL(string: base), ["http", "https"].contains(root.scheme ?? ""), root.host != nil else { return false }
+        return !Secrets.token.isEmpty
+    }
     static func request<T: Decodable>(_ path: String, query: [URLQueryItem] = [], body: Data? = nil) async throws -> T {
         guard let root = URL(string: base), ["http", "https"].contains(root.scheme ?? ""), root.host != nil else {
             throw NSError(domain: "Bridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "Set your companion service URL and token in Settings first."])

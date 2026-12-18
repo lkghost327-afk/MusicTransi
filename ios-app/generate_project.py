@@ -19,7 +19,10 @@ add('products', f'isa = PBXGroup; name = Products; sourceTree = "<group>"; child
 add('root', f'isa = PBXGroup; sourceTree = "<group>"; children = ({ref("sources")},{ref("products")});')
 add('compile', 'isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = (' + ','.join(ref('build:'+f.name) for f in sources) + ');')
 add('resources', 'isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = ();')
-add('frameworks', 'isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = ();')
+add('pkg:youtubekit', 'isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/alexeichhorn/YouTubeKit.git"; requirement = { kind = revision; revision = 7618e15c0fe10c8b0aff86b7241cd90cbe447f35; };')
+add('prod:youtubekit', f'isa = XCSwiftPackageProductDependency; package = {ref("pkg:youtubekit")}; productName = YouTubeKit;')
+add('build:youtubekit', f'isa = PBXBuildFile; productRef = {ref("prod:youtubekit")};')
+add('frameworks', f'isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; runOnlyForDeploymentPostprocessing = 0; files = ({ref("build:youtubekit")});')
 for mode in ['Debug', 'Release']:
     add('project:'+mode, f'isa = XCBuildConfiguration; name = {mode}; buildSettings = {{ SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 17.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; }};')
     settings = f'''PRODUCT_NAME = MusicTransi; PRODUCT_BUNDLE_IDENTIFIER = org.musictransi.preview;
@@ -32,8 +35,8 @@ for mode in ['Debug', 'Release']:
     add('target:'+mode, f'isa = XCBuildConfiguration; name = {mode}; buildSettings = {{ {settings} }};')
 for scope in ['project', 'target']:
     add(scope+':configs', f'isa = XCConfigurationList; buildConfigurations = ({ref(scope+":Debug")},{ref(scope+":Release")}); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;')
-add('target', f'isa = PBXNativeTarget; name = MusicTransi; productName = MusicTransi; productReference = {ref("app")}; productType = "com.apple.product-type.application"; buildConfigurationList = {ref("target:configs")}; buildPhases = ({ref("compile")},{ref("frameworks")},{ref("resources")}); buildRules = (); dependencies = ();')
-add('project', f'isa = PBXProject; attributes = {{ LastUpgradeCheck = 1600; }}; buildConfigurationList = {ref("project:configs")}; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en,Base); mainGroup = {ref("root")}; productRefGroup = {ref("products")}; projectDirPath = ""; projectRoot = ""; targets = ({ref("target")});')
+add('target', f'isa = PBXNativeTarget; name = MusicTransi; productName = MusicTransi; productReference = {ref("app")}; productType = "com.apple.product-type.application"; buildConfigurationList = {ref("target:configs")}; buildPhases = ({ref("compile")},{ref("frameworks")},{ref("resources")}); buildRules = (); dependencies = (); packageProductDependencies = ({ref("prod:youtubekit")});')
+add('project', f'isa = PBXProject; attributes = {{ LastUpgradeCheck = 1600; }}; buildConfigurationList = {ref("project:configs")}; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en,Base); mainGroup = {ref("root")}; productRefGroup = {ref("products")}; projectDirPath = ""; projectRoot = ""; packageReferences = ({ref("pkg:youtubekit")}); targets = ({ref("target")});')
 (project/'project.pbxproj').write_text('// !$*UTF8*$!\n{ archiveVersion = 1; classes = {}; objectVersion = 56; objects = {\n' + '\n'.join(objects) + '\n}; rootObject = ' + ref('project') + '; }\n')
 info = dict(CFBundleDevelopmentRegion='en', CFBundleDisplayName='MusicTransi', CFBundleExecutable='$(EXECUTABLE_NAME)',
     CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)', CFBundleInfoDictionaryVersion='6.0', CFBundleName='MusicTransi',

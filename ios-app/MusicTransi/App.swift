@@ -96,7 +96,7 @@ struct SearchView: View {
             Picker("Search type", selection: $albumsMode) { Text("Songs").tag(false); Text("Albums").tag(true) }.pickerStyle(.segmented)
             if busy { ProgressView("Searching…") }
             if let error { Text(error).foregroundStyle(.secondary) }
-            if query.isEmpty { Text("Find a song or album. Online search requires your companion service in Settings.").foregroundStyle(.secondary) }
+            if query.isEmpty { Text("Search songs, artists or albums directly from your iPhone.").foregroundStyle(.secondary) }
             if albumsMode {
                 ForEach(albums) { album in NavigationLink { AlbumView(album: album) } label: {
                     HStack { Cover(url: album.artwork); VStack(alignment: .leading) { Text(album.title); Text(album.artist).font(.caption).foregroundStyle(.secondary) } }
@@ -113,9 +113,8 @@ struct SearchView: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         request = Task { @MainActor in
             do {
-                let args = [URLQueryItem(name: "q", value: q), URLQueryItem(name: "type", value: mode ? "albums" : "songs")]
-                if mode { let result: [Album] = try await Bridge.request("search", query: args); if !Task.isCancelled && token == generation { albums = result } }
-                else { let result: [Track] = try await Bridge.request("search", query: args); if !Task.isCancelled && token == generation { songs = result } }
+                if mode { let result = try await YouTubeSource.shared.searchAlbums(q); if !Task.isCancelled && token == generation { albums = result } }
+                else { let result = try await YouTubeSource.shared.searchSongs(q); if !Task.isCancelled && token == generation { songs = result } }
             } catch { if !Task.isCancelled && token == generation { self.error = error.localizedDescription } }
             if token == generation { busy = false }
         }
@@ -247,7 +246,7 @@ struct AlbumView: View {
         ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in SongRow(track: track, play: { store.playCollection(Array(tracks[index...])) }) }
     }.navigationTitle("Album").task(id: retry) {
         busy = true; error = nil
-        do { tracks = try await Bridge.request("album", query: [URLQueryItem(name: "id", value: album.id)]) }
+        do { tracks = try await YouTubeSource.shared.albumTracks(album) }
         catch { self.error = error.localizedDescription }; busy = false
     }.sheet(isPresented: $picker) { PlaylistPicker(tracks: tracks) } }
 }
@@ -325,15 +324,15 @@ struct SettingsView: View {
             Picker("Player", selection: $design) { Text("Cover").tag(0); Text("Orbit").tag(1) }
             Toggle("Glass controls", isOn: $glass)
         }
-        Section("Online music companion") {
+        Section("Online music companion (optional)") {
             TextField("http://your-mac.local:8787", text: $url).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
             SecureField("Private bridge token", text: $token)
             Button("Save & test connection") {
                 UserDefaults.standard.set(url.trimmingCharacters(in: CharacterSet(charactersIn: "/ ").union(.newlines)), forKey: "bridgeURL"); Secrets.token = token
                 Task { @MainActor in do { let _: [String: String] = try await Bridge.request("health"); status = "Connected" } catch { status = error.localizedDescription } }
             }
-            Text(status).font(.caption)
-            Text("The companion Mac or PC must stay awake for online music. Local imports work independently. Use HTTPS outside your trusted home network.").font(.caption)
+            if !status.isEmpty { Text(status).font(.caption) }
+            Text("MusicTransi works standalone on your iPhone. Only set a companion URL as an optional backup if direct playback fails on a restricted network.").font(.caption)
         }
         Section("Playback") {
             Toggle("Autoplay", isOn: $store.autoplay)
