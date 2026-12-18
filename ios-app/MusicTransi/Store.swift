@@ -61,7 +61,6 @@ import MediaPlayer
             Task { @MainActor in self?.seek(e.positionTime) }; return .success
         }
         timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
-        Task.detached(priority: .utility) { await YouTubeSource.warmUp() }
     }
     func save() {
         do { try JSONEncoder().encode(library).write(to: Self.documents.appendingPathComponent("library.json"), options: .atomic) }
