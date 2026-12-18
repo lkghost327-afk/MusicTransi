@@ -21,6 +21,7 @@ struct DownloadedItem: Codable, Identifiable, Equatable {
 
     @Published private(set) var items: [DownloadedItem] = []
     @Published private(set) var states: [String: DownloadStatus] = [:]
+    @Published private(set) var activeTracks: [String: Track] = [:]
 
     private var activeTasks: [String: Task<Void, Never>] = [:]
     private var urlTasks: [Int: (track: Track, fileName: String)] = [:]
@@ -103,6 +104,7 @@ struct DownloadedItem: Codable, Identifiable, Equatable {
         }
 
         states[track.id] = .preparing
+        activeTracks[track.id] = track
         let trackID = track.id
         activeTasks[trackID]?.cancel()
         activeTasks[trackID] = Task {
@@ -138,6 +140,7 @@ struct DownloadedItem: Codable, Identifiable, Equatable {
     func remove(_ track: Track) {
         activeTasks[track.id]?.cancel()
         activeTasks[track.id] = nil
+        activeTracks[track.id] = nil
         if let idx = items.firstIndex(where: { $0.track.id == track.id }) {
             let file = Self.offlineDir.appendingPathComponent(items[idx].fileName)
             try? FileManager.default.removeItem(at: file)
@@ -192,6 +195,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
                 self.items.removeAll { $0.track.id == entry.track.id }
                 self.items.insert(DownloadedItem(track: entry.track, fileName: entry.fileName, downloadedAt: Date()), at: 0)
                 self.saveIndex()
+                self.activeTracks[entry.track.id] = nil
                 self.states[entry.track.id] = .downloaded
             } catch {
                 try? FileManager.default.removeItem(at: tempCopy)

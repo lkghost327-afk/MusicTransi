@@ -25,31 +25,54 @@ struct RootView: View {
     @State private var importing = false
     var body: some View {
         TabView {
-            NavigationStack { SearchView() }.tabItem { Label("Search", systemImage: "magnifyingglass") }
-            NavigationStack { QueueView() }.tabItem { Label("Queue", systemImage: "list.bullet") }
-            NavigationStack { LibraryView() }.tabItem { Label("Library", systemImage: "square.stack") }
+            NavigationStack {
+                LibraryView(onImport: { importing = true }, onSettings: { settings = true })
+            }.tabItem { Label("Library", systemImage: "square.stack.fill") }
+            NavigationStack {
+                SearchView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+                        }
+                    }
+            }.tabItem { Label("Search", systemImage: "magnifyingglass") }
+            NavigationStack {
+                CollectionView(title: "Liked songs", tracks: store.library.likes, emptyMessage: "Tap ♥ Like on any song to save it here.")
+            }.tabItem { Label("Liked", systemImage: "heart.fill") }
+            NavigationStack {
+                DownloadsView(onImport: { importing = true })
+            }.tabItem { Label("Downloads", systemImage: "arrow.down.circle.fill") }
+            NavigationStack {
+                QueueView()
+            }.tabItem { Label("Queue", systemImage: "list.bullet") }
         }
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 0) {
-                if let track = store.current {
-                    HStack {
-                        Button { player = true } label: {
-                            HStack { Cover(url: track.artwork, size: 42); VStack(alignment: .leading) {
+            if let track = store.current {
+                HStack(spacing: 12) {
+                    Button { player = true } label: {
+                        HStack(spacing: 10) {
+                            Cover(url: track.artwork, size: 40)
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(track.title).font(.subheadline.bold()).lineLimit(1)
                                 Text(store.loading ? "Loading…" : track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }.frame(maxWidth: .infinity, alignment: .leading) }.foregroundStyle(.primary)
-                        }
-                        Button { store.playing ? store.pause() : store.resume() } label: { Image(systemName: store.playing ? "pause.fill" : "play.fill") }.accessibilityLabel(store.playing ? "Pause" : "Play")
-                        Button { store.next() } label: { Image(systemName: "forward.end.fill") }.accessibilityLabel("Next")
-                    }.padding(12).simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
-                        if value.translation.height < -60 && abs(value.translation.height) > abs(value.translation.width) { player = true }
-                    })
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.foregroundStyle(.primary)
+                    }
+                    Button { store.playing ? store.pause() : store.resume() } label: {
+                        Image(systemName: store.playing ? "pause.fill" : "play.fill").frame(width: 32, height: 32)
+                    }.accessibilityLabel(store.playing ? "Pause" : "Play")
+                    Button { store.next() } label: {
+                        Image(systemName: "forward.end.fill").frame(width: 32, height: 32)
+                    }.accessibilityLabel("Next")
                 }
-                HStack {
-                    Button("Import audio", systemImage: "plus") { importing = true }
-                    Spacer(); Button("Settings", systemImage: "gearshape") { settings = true }
-                }.font(.caption).padding(.horizontal).padding(.vertical, 8)
-            }.background(.regularMaterial)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 10).padding(.bottom, 4)
+                .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
+                .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
+                    if value.translation.height < -60 && abs(value.translation.height) > abs(value.translation.width) { player = true }
+                })
+            }
         }
         .sheet(isPresented: $player) { PlayerView() }
         .sheet(isPresented: $settings) { SettingsView() }
@@ -188,52 +211,197 @@ struct QueueView: View {
 struct LibraryView: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var downloads = DownloadManager.shared
+    var onImport: () -> Void = {}
+    var onSettings: () -> Void = {}
+    @State private var create = false
+    @State private var name = ""
+    private var artistCount: Int {
+        let all = store.library.likes + downloads.items.map(\.track) + store.library.playlists.flatMap(\.tracks)
+        return Set(all.map { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }).count
+    }
+    var body: some View {
+        List {
+            Section {
+                NavigationLink { ArtistsView() } label: {
+                    Label("Artists · \(artistCount)", systemImage: "music.mic")
+                }
+                NavigationLink { AlbumsLibraryView() } label: {
+                    Label("Albums · \(store.library.albums.count)", systemImage: "square.stack")
+                }
+                NavigationLink { PlaylistsLibraryView() } label: {
+                    Label("Playlists · \(store.library.playlists.count)", systemImage: "music.note.list")
+                }
+                NavigationLink { CollectionView(title: "Liked songs", tracks: store.library.likes, emptyMessage: "Tap ♥ Like on any song to save it here.") } label: {
+                    Label("Liked songs · \(store.library.likes.count)", systemImage: "heart.fill")
+                }
+                NavigationLink { DownloadsView(onImport: onImport) } label: {
+                    Label("Downloads · \(downloads.items.count)", systemImage: "arrow.down.circle.fill")
+                }
+            }
+            if !store.library.playlists.isEmpty {
+                Section("Playlists") {
+                    ForEach(store.library.playlists) { list in NavigationLink { PlaylistView(id: list.id) } label: {
+                        HStack { Cover(url: list.tracks.first?.artwork ?? ""); VStack(alignment: .leading) { Text(list.name); Text("\(list.tracks.count) songs").font(.caption).foregroundStyle(.secondary) } }
+                    } }.onDelete { indices in store.library.playlists.remove(atOffsets: indices); store.save() }
+                }
+            }
+            if !store.library.albums.isEmpty {
+                Section("Saved albums") {
+                    ForEach(store.library.albums) { album in NavigationLink { AlbumView(album: album) } label: {
+                        HStack { Cover(url: album.artwork); VStack(alignment: .leading) { Text(album.title); Text(album.artist).font(.caption).foregroundStyle(.secondary) } }
+                    } }.onDelete { indices in store.library.albums.remove(atOffsets: indices); store.save() }
+                }
+            }
+            Text("Saved on this iPhone. Downloaded songs and imported audio play offline.").font(.caption).foregroundStyle(.secondary)
+        }
+        .navigationTitle("Library")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("New playlist", systemImage: "music.note.list") { name = ""; create = true }
+                    Button("Import audio files", systemImage: "folder.badge.plus") { onImport() }
+                    Button("Settings", systemImage: "gearshape") { onSettings() }
+                } label: {
+                    Image(systemName: "plus.circle")
+                }.accessibilityLabel("Add or Settings")
+            }
+            ToolbarItem(placement: .topBarLeading) {
+                Button { onSettings() } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+            }
+        }
+        .alert("New playlist", isPresented: $create) { TextField("Playlist name", text: $name); Button("Create") { store.createPlaylist(name) }; Button("Cancel", role: .cancel) {} }
+    }
+}
+struct ArtistsView: View {
+    @EnvironmentObject var store: Store
+    @ObservedObject private var downloads = DownloadManager.shared
+    private var grouped: [(artist: String, tracks: [Track])] {
+        let all = store.library.likes + downloads.items.map(\.track) + store.library.playlists.flatMap(\.tracks) + store.library.queue
+        var byArtist: [String: [Track]] = [:]
+        var seenByArtist: [String: Set<String>] = [:]
+        for track in all {
+            let key = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            if seenByArtist[key, default: []].insert(track.id).inserted {
+                byArtist[key, default: []].append(track)
+            }
+        }
+        return byArtist.map { ($0.key, $0.value) }.sorted { $0.artist.localizedCaseInsensitiveCompare($1.artist) == .orderedAscending }
+    }
+    var body: some View {
+        List {
+            if grouped.isEmpty {
+                Text("Like, download, or add songs to playlists to browse by artist.").foregroundStyle(.secondary)
+            }
+            ForEach(grouped, id: \.artist) { entry in
+                NavigationLink { CollectionView(title: entry.artist, tracks: entry.tracks) } label: {
+                    HStack {
+                        Cover(url: entry.tracks.first?.artwork ?? "")
+                        VStack(alignment: .leading) {
+                            Text(entry.artist).lineLimit(1)
+                            Text("\(entry.tracks.count) \(entry.tracks.count == 1 ? "song" : "songs")").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }.navigationTitle("Artists")
+    }
+}
+struct AlbumsLibraryView: View {
+    @EnvironmentObject var store: Store
+    var body: some View {
+        List {
+            if store.library.albums.isEmpty {
+                Text("Search for an album and tap Save album to pin it here.").foregroundStyle(.secondary)
+            }
+            ForEach(store.library.albums) { album in
+                NavigationLink { AlbumView(album: album) } label: {
+                    HStack { Cover(url: album.artwork); VStack(alignment: .leading) { Text(album.title); Text(album.artist).font(.caption).foregroundStyle(.secondary) } }
+                }
+            }.onDelete { indices in store.library.albums.remove(atOffsets: indices); store.save() }
+        }.navigationTitle("Albums").toolbar { EditButton() }
+    }
+}
+struct PlaylistsLibraryView: View {
+    @EnvironmentObject var store: Store
     @State private var create = false
     @State private var name = ""
     var body: some View {
         List {
-            NavigationLink { CollectionView(title: "Liked songs", tracks: store.library.likes) } label: { Label("Liked songs · \(store.library.likes.count)", systemImage: "heart.fill") }
-            NavigationLink { DownloadsView() } label: { Label("Offline downloads · \(downloads.items.count)", systemImage: "arrow.down.circle.fill") }
-            Section("Playlists") {
-                Button("New playlist", systemImage: "plus") { name = ""; create = true }
-                ForEach(store.library.playlists) { list in NavigationLink { PlaylistView(id: list.id) } label: {
+            Button("New playlist", systemImage: "plus") { name = ""; create = true }
+            if store.library.playlists.isEmpty {
+                Text("Create a playlist or add songs from any song's menu.").foregroundStyle(.secondary)
+            }
+            ForEach(store.library.playlists) { list in
+                NavigationLink { PlaylistView(id: list.id) } label: {
                     HStack { Cover(url: list.tracks.first?.artwork ?? ""); VStack(alignment: .leading) { Text(list.name); Text("\(list.tracks.count) songs").font(.caption).foregroundStyle(.secondary) } }
-                } }.onDelete { indices in store.library.playlists.remove(atOffsets: indices); store.save() }
-            }
-            Section("Saved albums") {
-                ForEach(store.library.albums) { album in NavigationLink { AlbumView(album: album) } label: {
-                    HStack { Cover(url: album.artwork); Text(album.title) }
-                } }.onDelete { indices in store.library.albums.remove(atOffsets: indices); store.save() }
-            }
-            Text("Saved on this iPhone. Downloaded songs and imported audio play offline.").font(.caption).foregroundStyle(.secondary)
-        }.navigationTitle("Library").toolbar { EditButton() }
-            .alert("New playlist", isPresented: $create) { TextField("Playlist name", text: $name); Button("Create") { store.createPlaylist(name) }; Button("Cancel", role: .cancel) {} }
+                }
+            }.onDelete { indices in store.library.playlists.remove(atOffsets: indices); store.save() }
+        }
+        .navigationTitle("Playlists")
+        .toolbar { EditButton() }
+        .alert("New playlist", isPresented: $create) { TextField("Playlist name", text: $name); Button("Create") { store.createPlaylist(name) }; Button("Cancel", role: .cancel) {} }
     }
 }
 struct DownloadsView: View {
     @EnvironmentObject var store: Store
     @ObservedObject private var downloads = DownloadManager.shared
+    var onImport: () -> Void = {}
     var tracks: [Track] { downloads.items.map(\.track) }
+    private var activeList: [Track] {
+        downloads.activeTracks.values.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
     var body: some View {
         List {
-            CollectionActions(tracks: tracks)
-            if downloads.items.isEmpty {
-                Text("Tap the download icon on any song, album, or playlist to listen offline.").foregroundStyle(.secondary)
+            if !tracks.isEmpty { CollectionActions(tracks: tracks) }
+            if !activeList.isEmpty {
+                Section("In progress / Failed") {
+                    ForEach(activeList) { track in
+                        HStack {
+                            Cover(url: track.artwork)
+                            VStack(alignment: .leading) {
+                                Text(track.title).lineLimit(1)
+                                switch downloads.status(for: track) {
+                                case .preparing: Text("Preparing download…").font(.caption).foregroundStyle(.secondary)
+                                case .downloading(let p): Text("Downloading \(Int(p * 100))%").font(.caption).foregroundStyle(.secondary)
+                                case .failed(let msg): Text(msg).font(.caption).foregroundStyle(.orange).lineLimit(2)
+                                default: Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            DownloadButton(track: track)
+                        }
+                    }
+                }
             }
-            ForEach(Array(downloads.items.enumerated()), id: \.element.id) { index, item in
-                SongRow(track: item.track, play: { store.playCollection(Array(tracks[index...])) })
-            }.onDelete { offsets in
-                for i in offsets { downloads.remove(downloads.items[i].track) }
+            if downloads.items.isEmpty && activeList.isEmpty {
+                Text("Tap the ↓ button on any song, album, or playlist to save it for offline listening.").foregroundStyle(.secondary)
             }
-        }.navigationTitle("Offline downloads")
+            if !downloads.items.isEmpty {
+                Section("Downloaded (\(downloads.items.count))") {
+                    ForEach(Array(downloads.items.enumerated()), id: \.element.id) { index, item in
+                        SongRow(track: item.track, play: { store.playCollection(Array(tracks[index...])) })
+                    }.onDelete { offsets in
+                        for i in offsets { downloads.remove(downloads.items[i].track) }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Downloads")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Import", systemImage: "folder.badge.plus") { onImport() }
+            }
+        }
     }
 }
 struct CollectionView: View {
     @EnvironmentObject var store: Store
     var title: String
     var tracks: [Track]
+    var emptyMessage: String? = nil
     var body: some View { List {
-        CollectionActions(tracks: tracks)
+        if !tracks.isEmpty { CollectionActions(tracks: tracks) }
+        if tracks.isEmpty, let emptyMessage { Text(emptyMessage).foregroundStyle(.secondary) }
         ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in SongRow(track: track, play: { store.playCollection(Array(tracks[index...])) }) }
     }.navigationTitle(title) }
 }
