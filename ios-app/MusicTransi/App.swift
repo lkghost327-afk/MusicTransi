@@ -23,30 +23,8 @@ struct RootView: View {
     @State private var player = false
     @State private var settings = false
     @State private var importing = false
-    var body: some View {
-        TabView {
-            NavigationStack {
-                LibraryView(onImport: { importing = true }, onSettings: { settings = true })
-            }.tabItem { Label("Library", systemImage: "square.stack.fill") }
-            NavigationStack {
-                SearchView()
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
-                        }
-                    }
-            }.tabItem { Label("Search", systemImage: "magnifyingglass") }
-            NavigationStack {
-                CollectionView(title: "Liked songs", tracks: store.library.likes, emptyMessage: "Tap ♥ Like on any song to save it here.")
-            }.tabItem { Label("Liked", systemImage: "heart.fill") }
-            NavigationStack {
-                DownloadsView(onImport: { importing = true })
-            }.tabItem { Label("Downloads", systemImage: "arrow.down.circle.fill") }
-            NavigationStack {
-                QueueView()
-            }.tabItem { Label("Queue", systemImage: "list.bullet") }
-        }
-        .safeAreaInset(edge: .bottom) {
+    private var miniPlayer: some View {
+        Group {
             if let track = store.current {
                 HStack(spacing: 12) {
                     Button { player = true } label: {
@@ -67,12 +45,50 @@ struct RootView: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 8)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                .padding(.horizontal, 10).padding(.bottom, 4)
+                .padding(.horizontal, 10).padding(.bottom, 6)
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
                     if value.translation.height < -60 && abs(value.translation.height) > abs(value.translation.width) { player = true }
                 })
             }
+        }
+    }
+    var body: some View {
+        TabView {
+            NavigationStack {
+                LibraryView(onImport: { importing = true }, onSettings: { settings = true })
+            }
+            .safeAreaInset(edge: .bottom) { miniPlayer }
+            .tabItem { Label("Library", systemImage: "square.stack.fill") }
+
+            NavigationStack {
+                SearchView()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+                        }
+                    }
+            }
+            .safeAreaInset(edge: .bottom) { miniPlayer }
+            .tabItem { Label("Search", systemImage: "magnifyingglass") }
+
+            NavigationStack {
+                CollectionView(title: "Liked songs", tracks: store.library.likes, emptyMessage: "Tap ♥ Like on any song to save it here.")
+            }
+            .safeAreaInset(edge: .bottom) { miniPlayer }
+            .tabItem { Label("Liked", systemImage: "heart.fill") }
+
+            NavigationStack {
+                DownloadsView(onImport: { importing = true })
+            }
+            .safeAreaInset(edge: .bottom) { miniPlayer }
+            .tabItem { Label("Downloads", systemImage: "arrow.down.circle.fill") }
+
+            NavigationStack {
+                QueueView()
+            }
+            .safeAreaInset(edge: .bottom) { miniPlayer }
+            .tabItem { Label("Queue", systemImage: "list.bullet") }
         }
         .sheet(isPresented: $player) { PlayerView() }
         .sheet(isPresented: $settings) { SettingsView() }
